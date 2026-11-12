@@ -17,9 +17,11 @@
  *   （镜像已把两个 dtb 都放进 boot 分区，见 gateway-distro.conf 的 KERNEL_DEVICETREE）
  *
  * 注意：v1/v2 在 ENET1（RMII/RGMII）、指示灯、确认按键等引脚上物理冲突，
- *       不存在能同时描述两块板的单一 DTB。board-init.sh 用本 DTB 的
- *       lpuart6(serial@425a0000) status 判断版本（v1=okay / v2=disabled），
- *       因此 DTB 与实际硬件必须一一对应，不能只刷 dtb 不改板。
+ *       不存在能同时描述两块板的单一 DTB，因此 DTB 与实际硬件必须一一对应，
+ *       不能只刷 dtb 不改板。
+ *       当前产品基线只支持 v2：board-init.sh 不再按 DTB 判断硬件版本
+ *       （旧行为是读 lpuart6 的 status，v1=okay / v2=disabled），
+ *       用户态/应用层也不再有任何 v1 分支。
  */
 
 #include "myd-lmx9x-11x11-convergence-terminal.dts"
