@@ -373,9 +373,19 @@
 		reset-delay-us = <100000>;
 		reset-post-delay-us = <500000>;
 		reset-gpios = <&gpio3 26 GPIO_ACTIVE_LOW>;
-		ethphy1: ethernet-phy@1 {
+		/*
+		 * MDIO 地址必须与节点名一致（ethernet-phy@N ↔ reg = <N>）。
+		 * v1 是 RMII 百兆 PHY，地址 1；v2 换成 RGMII 千兆 PHY 后地址为 4，
+		 * 与 MYIR 基板 myd-lmx9x-11x11.dts 的 eqos 一致。
+		 * 地址写错时 mdio 总线本身能注册、也会扫到 PHY，但
+		 * of_mdiobus_link_mdiodev() 按 reg 找不到对应子节点，
+		 * phy-handle 解析不出 phy 设备，probe 报：
+		 *   imx-dwmac 428a0000.ethernet eth0: Cannot attach to PHY (error: -19)
+		 * 现场核对：ls -1 /sys/bus/mdio_bus/devices/   （期望 ...-ffffffff:04）
+		 */
+		ethphy1: ethernet-phy@4 {
 			// compatible = "ethernet-phy-ieee802.3-c22";
-			reg = <1>;
+			reg = <4>;
 			eee-broken-1000t;
 		};
 	};

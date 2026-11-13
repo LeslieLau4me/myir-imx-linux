@@ -161,6 +161,21 @@ MYC-LMX9X 核心板（i.MX93，11x11，BGA306）进行硬件改版，引脚功�
   `ENET1_MDC/MDIO`、`TD0/TD1/TD2/TD3`、`TX_CTL`、`TXC→CCM_ENET_QOS_CLOCK_GENERATE_TX_CLK`、`RD0/RD1/RD2/RD3`、`RX_CTL`、`RXC→CCM_ENET_QOS_CLOCK_GENERATE_RX_CLK`
 - 移除 RMII 专用的 50MHz `assigned-clocks` 配置
 - 保留 `pinctrl_reset_eqos`（CLKO01 / GPIO3_26 以太网复位，v2 仍标注）
+- **MDIO 地址 `1` → `4`**（2026-11-13 上板实测修订）：v1 百兆 RMII PHY 挂在地址 1，
+  v2 换成 RGMII 千兆 PHY 后地址为 4（与基板 `myd-lmx9x-11x11.dts` 一致）。
+  节点名与 `reg` 必须同步改成 `ethphy1: ethernet-phy@4 { reg = <4>; }`。
+  只改 `reg` 不改节点名会留下 unit-address 不一致；反过来 `reg` 仍是 1 时现象是
+  ```
+  imx-dwmac 428a0000.ethernet eth0: Cannot attach to PHY (error: -19)
+  ```
+  ——`-19`(ENODEV) 来自 `fwnode_phy_find_device()`：`mdiobus_scan_bus_c22()` 已经扫到
+  4 号地址的 PHY，但 `of_mdiobus_link_mdiodev()` 按 `reg` 匹配不到 `ethernet-phy@1`
+  子节点，`phy-handle` 解析为空。判定命令（上板）：
+  ```
+  ls -1 /sys/bus/mdio_bus/devices/      # 期望看到 428a0000.ethernet-ffffffff:04
+  dmesg | grep -iE 'mdio|stmmac|dwmac|eth0'
+  ```
+  改完 `reg = <4>` 后千兆链路正常协商，`-19` 消失。
 
 ### 6.2 CAN（flexcan1）
 
