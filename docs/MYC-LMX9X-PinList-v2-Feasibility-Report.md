@@ -66,14 +66,22 @@ MYC-LMX9X 核心板（i.MX93，11x11，BGA306）进行硬件改版，引脚功�
 | 引脚 | BGA | v1 功能 | v2 功能 |
 |---|---|---|---|
 | PDM_CLK | G17 | 4G模块电源控制 IO | **CAN（CAN1_TX）** |
+| PDM_DATA0 | — | 4G USB 电源控制 IO（617） | **CAN（CAN1_RX）** |
 
-> 说明：PDM_DATA0（原 4G USB 电源控制）在 v2 改为 GPIO「4G模块5V控制」，不再承担 CAN_RX（见 3.6）。
+> 说明（2026-11-13 修订）：CAN 需要 RX 才能参与仲裁与 ACK，只有 TX 时 `can0` 发不出帧。
+> v2 首版把 PDM_DATA0 保留为 GPIO「4G模块5V控制」，等于占掉了唯一可用的 CAN1_RX；
+> 经确认 v2 的 4G 模块「电源控制」与「5V 控制」是同一路，已并入 I2C2_SDA 改出来的
+> GPIO1_IO03（611，三个软链别名 `4g-power-ctrl` / `4g-usb-power-ctrl` / `4g-5v-ctrl`
+> 同指），故 PDM_DATA0 整根脚改作 **CAN1_RX**，`pinctrl_all_gpio` 中删除对应的
+> `PDM_BIT_STREAM0__GPIO1_IO09`。
+> 注意 iomuxc 的 `pinctrl-0` 会先占住该脚，两处同时复用会让 flexcan1 probe 报
+> `-EINVAL: could not request pin 101 (IMX93_IOMUXC_PDM_BIT_STREAM0)`，`can0` 根本不会出现。
 
 ### 3.5 I2C 重排
 
 | 总线 | v1 | v2 |
 |---|---|---|
-| I2C2（I2C2_SDA/SCL，GPIO1_03/02） | 加密芯片 I2C | **两个引脚改 GPIO**：GPIO1_03 = 4G模块电源控制、GPIO1_02 = 以太网模块5V电源控制 |
+| I2C2（I2C2_SDA/SCL，GPIO1_03/02） | 加密芯片 I2C | **两个引脚改 GPIO**：GPIO1_03 = 4G模块电源+5V控制（v2 由 617/`PDM_DATA0` 并入）、GPIO1_02 = 以太网模块5V电源控制 |
 | I2C1_1V8（B41/B42） | 空 | **加密芯片 I2C** |
 | I2C1 3.3V（C38/C39） | RTC I2C | RTC I2C（不变） |
 
@@ -85,7 +93,7 @@ MYC-LMX9X 核心板（i.MX93，11x11，BGA306）进行硬件改版，引脚功�
 | SAI1_RXD0 / GPIO1_14 | 4G模块复位 IO | 485模块插拔检测 |
 | GPIO2_IO17 | SIM卡切换 IO | RF模块插拔检测 |
 | GPIO2_IO18 | 空 | 485模块电源控制 |
-| PDM_DATA0 / GPIO1_09 | 4G USB 电源控制 IO | 4G模块5V控制 |
+| PDM_DATA0 / GPIO1_09 | 4G USB 电源控制 IO（617） | **CAN1_RX**（4G 电源/5V 控制并入 GPIO1_03，见 3.4） |
 
 ### 3.7 被删除的功能清单
 
@@ -116,7 +124,7 @@ MYC-LMX9X 核心板（i.MX93，11x11，BGA306）进行硬件改版，引脚功�
 |---|---|---|
 | 千兆 RGMII 数据/控制 | `MX93_PAD_ENET1_RD2/RD3/TD3__ENET_QOS_RGMII_*` | ✅ 存在 |
 | RGMII 时钟 | `ENET1_RXC__CCM_ENET_QOS_CLOCK_GENERATE_RX_CLK`、`ENET1_TXC__CCM_ENET_QOS_CLOCK_GENERATE_TX_CLK` | ✅ 基板在用 |
-| CAN1（TX） | `MX93_PAD_PDM_CLK__CAN1_TX`（mux 0x6） | ✅ 存在（基板 flexcan1 在用） |
+| CAN1（TX/RX） | `MX93_PAD_PDM_CLK__CAN1_TX`、`MX93_PAD_PDM_BIT_STREAM0__CAN1_RX`（mux 0x6） | ✅ 存在（v2 两根都用上，基板 flexcan1 在用） |
 | LED 迁移 | `MX93_PAD_GPIO_IO04/05__GPIO2_IO04/05`（mux 0） | ✅ 存在 |
 | I2C2 → GPIO | `MX93_PAD_I2C2_SDA__GPIO1_IO03`、`MX93_PAD_I2C2_SCL__GPIO1_IO02`（mux 0x5） | ✅ 存在 |
 | 其余 GPIO | SAI1_TXFS/TXD0/RXD0、CCM_CLKO3、GPIO2_IO17/18 等 | ✅ 存在 |
@@ -157,7 +165,10 @@ MYC-LMX9X 核心板（i.MX93，11x11，BGA306）进行硬件改版，引脚功�
 ### 6.2 CAN（flexcan1）
 
 - `&flexcan1`：`status = "okay"` + `pinctrl-0 = <&pinctrl_flexcan1>`
-- `pinctrl_flexcan1`：`MX93_PAD_PDM_CLK__CAN1_TX`（PDM_DATA0 已改 GPIO「4G模块5V控制」，不做 CAN_RX）
+- `pinctrl_flexcan1`：`MX93_PAD_PDM_CLK__CAN1_TX` + `MX93_PAD_PDM_BIT_STREAM0__CAN1_RX`
+  （2026-11-13 修订：v2 的 4G 模块电源/5V 控制并入 GPIO1_03（I2C2_SDA），`PDM_DATA0` 整根脚让给 CAN1_RX。
+  该脚**不要**再出现在 `pinctrl_all_gpio` 里 —— iomuxc 自身 `pinctrl-0` 会先占住它，
+  flexcan1 再 claim 就 `-EINVAL`，`can0` 探测失败）
 
 ### 6.3 串口
 
@@ -184,6 +195,7 @@ MYC-LMX9X 核心板（i.MX93，11x11，BGA306）进行硬件改版，引脚功�
 **删除**：
 - `MX93_PAD_ENET1_RD2__GPIO4_IO12`（收回做 RGMII）
 - `MX93_PAD_PDM_CLK__GPIO1_IO08`（改 CAN1_TX，移入 pinctrl_flexcan1）
+- `MX93_PAD_PDM_BIT_STREAM0__GPIO1_IO09`（改 CAN1_RX，移入 pinctrl_flexcan1）
 
 **注释 / 功能更新**：
 - `SAI1_TXFS__GPIO1_IO11`：开模块盖检测 → 确认按键（实际移入 pinctrl_gpio_keys）
@@ -192,10 +204,9 @@ MYC-LMX9X 核心板（i.MX93，11x11，BGA306）进行硬件改版，引脚功�
 - `CCM_CLKO3__GPIO4_IO28`：4000&5000硬件版本IO检测 → 开模块盖检测
 - `GPIO_IO17__GPIO2_IO17`：SIM卡切换 IO → RF模块插拔检测
 - `GPIO_IO18__GPIO2_IO18`：闲置 → 485模块电源控制
-- `PDM_BIT_STREAM0__GPIO1_IO09`：4G USB 电源控制 → 4G模块5V控制
 
 **新增**：
-- `MX93_PAD_I2C2_SDA__GPIO1_IO03`：4G模块电源控制
+- `MX93_PAD_I2C2_SDA__GPIO1_IO03`：4G模块电源+5V控制（v2 由 617/`PDM_DATA0` 并入）
 - `MX93_PAD_I2C2_SCL__GPIO1_IO02`：以太网模块5V电源控制
 
 ---
@@ -250,8 +261,8 @@ MYC-LMX9X 核心板（i.MX93，11x11，BGA306）进行硬件改版，引脚功�
 | RF模块插拔检测 | GPIO2_IO17 | GPIO2_17 |
 | 485模块插拔检测 | SAI1_RXD0 | GPIO1_14 |
 | 485模块电源控制 | GPIO2_IO18 | GPIO2_18 |
-| 4G模块电源控制 | I2C2_SDA | GPIO1_03 |
-| 4G模块5V控制 | PDM_DATA0 | GPIO1_09 |
+| 4G模块电源+5V控制（含 v1 的 617/5V） | I2C2_SDA | GPIO1_03 |
+| CAN1_RX | PDM_DATA0 | —（CAN 控制器脚，非 GPIO） |
 | 4G模块插拔检测 | GPIO2_IO19 | GPIO2_19 |
 | 以太网模块5V电源控制 | I2C2_SCL | GPIO1_02 |
 | 以太网复位 | CLKO01 | GPIO3_26 |

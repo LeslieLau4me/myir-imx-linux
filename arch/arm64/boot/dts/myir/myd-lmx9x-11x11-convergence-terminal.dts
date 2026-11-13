@@ -532,7 +532,15 @@
 		>;
 	};
 
-	/* CAN1 */
+	/*
+	 * CAN1：PDM_CLK = CAN1_TX，PDM_BIT_STREAM0 = CAN1_RX。
+	 * PDM_BIT_STREAM0 在 v1 是 4G USB/5V 电源控制（GPIO1_IO09）；v2 起 4G 模块
+	 * 的「电源控制」与「5V 控制」是同一路，已并入 GPIO1_IO03（I2C2_SDA，见
+	 * pinctrl_all_gpio 的 4g 电源脚），因此整根脚让给 CAN1_RX。
+	 * 该脚只能出现在一处：iomuxc 自身 pinctrl-0 会先占住它，pinctrl_all_gpio
+	 * 里若再写 PDM_BIT_STREAM0__GPIO1_IO09，flexcan1 claim 就 -EINVAL、can0
+	 * 探测失败。
+	 */
 	pinctrl_flexcan1: flexcan1grp {
 		fsl,pins = <
 			/* HYS | PU | FSEL_0 | DSE no drive */
@@ -669,13 +677,16 @@
 			/* 音频/摄像头/CAN/PDM 全部 -> GPIO */
 			MX93_PAD_SAI1_TXD0__GPIO1_IO13		0x10b0 /* RF模块电源开关控制 */
 			MX93_PAD_SAI1_RXD0__GPIO1_IO14		0x10b0 /* 485模块插拔检测 */
-			MX93_PAD_PDM_BIT_STREAM0__GPIO1_IO09	0x10b0 /* 4G模块5V控制 */
+			/* PDM_BIT_STREAM0 已让给 CAN1_RX（见 pinctrl_flexcan1）：
+			 * 其原有的 4G 模块 5V 控制在 v2 已并入 GPIO1_IO03（I2C2_SDA）；
+			 * 此处若再复用为 GPIO 会与 flexcan1 抢脚，can@443a0000 探测失败
+			 */
 			MX93_PAD_CCM_CLKO2__GPIO3_IO27		0x10b0 /* 锂电池电压检测控制IO */
 			MX93_PAD_CCM_CLKO3__GPIO4_IO28		0x10b0 /* 开模块盖检测 */
 			
 			/* 通用闲置引脚 -> GPIO */
 			MX93_PAD_I2C2_SCL__GPIO1_IO02		0x10b0 /* 以太网模块5V电源控制IO */
-			MX93_PAD_I2C2_SDA__GPIO1_IO03		0x10b0 /* 4G模块电源控制IO */
+			MX93_PAD_I2C2_SDA__GPIO1_IO03		0x10b0 /* 4G模块电源/5V控制IO（v2 由 617/GPIO1_IO09 并入） */
 			MX93_PAD_GPIO_IO02__GPIO2_IO02		0x10b0 /*开尾盖检测*/
 			MX93_PAD_GPIO_IO03__GPIO2_IO03		0x10b0 /*开关量输入2检测*/
 			/* GPIO2_IO07 用于 pinctrl_batctrl 外置电池供电控制，此处不重复配置 */
