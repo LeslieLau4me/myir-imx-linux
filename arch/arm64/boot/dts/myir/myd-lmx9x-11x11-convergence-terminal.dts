@@ -83,11 +83,11 @@
 			wakeup-source;
 		};
 
-		/* 确认按键 - GPIO1_IO11 */
+		/* 确认按键 - GPIO2_IO24 */
 		key-enter {
 			label = "enter";
 			linux,code = <KEY_ENTER>;     /* KEY_ENTER 确认键 */
-			gpios = <&gpio1 11 GPIO_ACTIVE_LOW>;
+			gpios = <&gpio2 24 GPIO_ACTIVE_LOW>;
 			debounce-interval = <20>;
 			wakeup-source;
 		};
@@ -165,6 +165,8 @@
 	echo 127 > /sys/class/leds/ir-carrier/brightness  # 开38k（50%占空比）
 	echo 0 > /sys/class/leds/ir-carrier/brightness    # 关
 	*/
+
+	#if 0
 	pwm-ir-tx {
 		compatible = "pwm-leds";
 		status = "okay";
@@ -175,7 +177,7 @@
 			max-brightness = <255>;
 		};
 	};
-
+	#endif
 	/* WiFi 电源使能 (GPIO1_IO12) - regulator 上电即拉高，早于 MMC 扫描 */
 	/* WiFi 主电源: WIFI_PWR_EN */
 	reg_wifi: regulator-wifi-pwr {
@@ -295,15 +297,32 @@
 	};
 };
 
+/*
+ * I2C2 = 核心板(SoM)内部 PMIC 总线，PCA9451A 挂在 0x25。
+ *
+ * 厂商确认：i.MX93 核心板内部 I2C2 直接连 PMIC，这两个 pad 只能做 I2C，
+ * 绝对不能复用成 GPIO1_IO02 / GPIO1_IO03（v2 曾把它当以太网/4G 模块 5V
+ * 使能使用）。一旦改成 GPIO，PMIC 就完全失去访问：
+ *   1) U-Boot 的 pca9450 probe 失败（LPI2C bus busy / read error），
+ *      PCA9450_RESET_CTRL 里的 WDOG_B_CFG 不会被写成 cold reset；
+ *   2) Linux 侧没有 PMIC regulator / 中断，reboot 只能走
+ *      PSCI SYSTEM_RESET → BL31 imx_system_reset() → 武装 WDOG3(INT_EN=1)
+ *      → 只输出外部复位信号，PMIC 不响应 → 板子停在 BL31 的 wfi()，
+ *      表现为 "reboot: Restarting system" 之后彻底无输出、只能断电。
+ *   3) 5V 使能若强行接在 I2C2 上，还会把 PMIC 的 SDA/SCL 拉死（bus busy）。
+ * 因此这里必须保持为 I2C2。以太网/4G 的 5V 使能需要 MYIR 提供其他可用引脚。
+ *
+ * 本节写法与 myd-lmx9x-11x11-custom-v1.dts 保持一致（100kHz + pinctrl_lpi2c2 +
+ * status=okay，不在此处添加 pmic 子节点）：各路电压与 PCA9450_REG_RESET_CTRL
+ * (WDOG_B_CFG = cold reset) 由 U-Boot 的 pca9450 probe 一次性写入，内核只要不把
+ * 这两个 pad 抢成 GPIO，PMIC 就始终可达、reboot 链路就是完整的。
+ * 需要 regulator 框架 / PMIC 中断时，把下面的 #if 0 打开（内容取自 v1 DTS）。
+ */
 &lpi2c2 {
-	status = "disabled";
-	/*
-	 * v1 底板：lpi2c2 = PMIC(pca9451a@25) + eeprom(24c32@50) +
-	 *           PTN5150 Type-C CC 控制器(typec@3d) + sgtl5000(audio@0a)
-	 * v2 底板：I2C2 的两个 pad 改为 GPIO1_02/GPIO1_03
-	 * （以太网模块5V控制 / 4G模块电源控制），native I2C2 物理上已不存在。
-	 * 因此 v2 不能把 lpi2c2 重新 enable：会和上面两个 5V 控制脚抢同一个 pad。
-	 */
+	clock-frequency = <100000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_lpi2c2>;
+	status = "okay";
 };
 
 /* USB OTG1 连接到 u盘接口，固定为 Host 模式 */
@@ -398,13 +417,15 @@
 /*  PWM (蜂鸣器+红外)  */
 
 /* TPM3_CH3 连接到红外发射模块 */ 
-/* TPM4_CH3 连接到蜂鸣器 */ 
+#if 0
 &tpm3 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&pinctrl_tpm3>;
 	status = "okay";
 };
+#endif
 
+/* TPM4_CH3 连接到蜂鸣器 */ 
 &tpm4 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&pinctrl_tpm4>;
@@ -544,9 +565,10 @@
 
 	/*
 	 * CAN1：PDM_CLK = CAN1_TX，PDM_BIT_STREAM0 = CAN1_RX。
-	 * PDM_BIT_STREAM0 在 v1 是 4G USB/5V 电源控制（GPIO1_IO09）；v2 起 4G 模块
-	 * 的「电源控制」与「5V 控制」是同一路，已并入 GPIO1_IO03（I2C2_SDA，见
-	 * pinctrl_all_gpio 的 4g 电源脚），因此整根脚让给 CAN1_RX。
+	 * PDM_BIT_STREAM0 在 v1 是 4G USB/5V 电源控制（GPIO1_IO09）；v2 起该脚
+	 * 整根让给 CAN1_RX，不再兼做 4G 电源控制。
+	 * （4G 模块的电源/5V 使能不能用 I2C2_SDA/GPIO1_IO03，那是核心板内部
+	 *  PMIC 的 I2C2 总线，见 &lpi2c2 上面的说明；具体改到哪根脚需 MYIR 确认。）
 	 * 该脚只能出现在一处：iomuxc 自身 pinctrl-0 会先占住它，pinctrl_all_gpio
 	 * 里若再写 PDM_BIT_STREAM0__GPIO1_IO09，flexcan1 claim 就 -EINVAL、can0
 	 * 探测失败。
@@ -669,12 +691,13 @@
 	};
 
     /* 红外 */
+	#if 0
 	pinctrl_tpm3: tpm3grp {
 		fsl,pins = <
 			MX93_PAD_GPIO_IO24__TPM3_CH3		0x10b0
 		>;
 	};
-
+	#endif
     /* 蜂鸣器 */
 	pinctrl_tpm4: tpm4grp {
 		fsl,pins = <
@@ -685,18 +708,22 @@
 	pinctrl_all_gpio: allgpiogrp {
 		fsl,pins = <
 			/* 音频/摄像头/CAN/PDM 全部 -> GPIO */
+			MX93_PAD_SAI1_TXFS__GPIO1_IO11		0x10b0 
 			MX93_PAD_SAI1_TXD0__GPIO1_IO13		0x10b0 /* RF模块电源开关控制 */
 			MX93_PAD_SAI1_RXD0__GPIO1_IO14		0x10b0 /* 485模块插拔检测 */
 			/* PDM_BIT_STREAM0 已让给 CAN1_RX（见 pinctrl_flexcan1）：
-			 * 其原有的 4G 模块 5V 控制在 v2 已并入 GPIO1_IO03（I2C2_SDA）；
+			 * 其原有的 4G 模块 5V 控制不再由本文件提供（GPIO1_IO09 已不可用）；
 			 * 此处若再复用为 GPIO 会与 flexcan1 抢脚，can@443a0000 探测失败
 			 */
 			MX93_PAD_CCM_CLKO2__GPIO3_IO27		0x10b0 /* 锂电池电压检测控制IO */
 			MX93_PAD_CCM_CLKO3__GPIO4_IO28		0x10b0 /* 开模块盖检测 */
 			
+			/*
+			 * 注意：MX93_PAD_I2C2_SCL / I2C2_SDA 属于核心板内部 PMIC 的
+			 * I2C2 总线，只能由 &lpi2c2 的 pinctrl_lpi2c2 占用，
+			 * 此处不得复用为 GPIO1_IO02 / GPIO1_IO03。
+			 */
 			/* 通用闲置引脚 -> GPIO */
-			MX93_PAD_I2C2_SCL__GPIO1_IO02		0x10b0 /* 以太网模块5V电源控制IO */
-			MX93_PAD_I2C2_SDA__GPIO1_IO03		0x10b0 /* 4G模块电源/5V控制IO（v2 由 617/GPIO1_IO09 并入） */
 			MX93_PAD_GPIO_IO02__GPIO2_IO02		0x10b0 /*开尾盖检测*/
 			MX93_PAD_GPIO_IO03__GPIO2_IO03		0x10b0 /*开关量输入2检测*/
 			/* GPIO2_IO07 用于 pinctrl_batctrl 外置电池供电控制，此处不重复配置 */
@@ -742,18 +769,8 @@
 		MX93_PAD_ENET2_RD3__GPIO4_IO27		0x10b
 		/* GPIO4_21 -> 左按键 */
 		MX93_PAD_ENET2_TXC__GPIO4_IO21		0x10b
-		/*
-		 * GPIO1_11 -> 确认按键
-		 *
-		 * 该脚在模组侧带有一个 BOOT 启动用的下拉电阻（复位阶段靠它采样启动
-		 * 介质），复位采样结束后必须由软件把它切成上拉，否则它会一直停在
-		 * 低电平；gpio-keys 里是 GPIO_ACTIVE_LOW（低=按下），表现为“没人碰
-		 * 按键却不停地刷 KEY_ENTER，value=2（自动重复）”。
-		 *
-		 * 本组其它 5 个按键用 0x10b（不带内部上拉，靠板上的外部上拉），
-		 * 这一根必须显式开内部上拉，故用本板其它输入脚在用的 0x31e。
-		 */
-		MX93_PAD_SAI1_TXFS__GPIO1_IO11			0x31e
+		/* GPIO4_22 ->  确认键*/
+		MX93_PAD_GPIO_IO24__GPIO2_IO24		0x10b
 		/* GPIO2_6  -> 右按键 */
 		MX93_PAD_GPIO_IO06__GPIO2_IO06				0x10b
 		/* GPIO4_16 -> 取消按键 */
