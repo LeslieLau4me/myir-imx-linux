@@ -41,34 +41,10 @@
 		};
 	};
 
-	/* 按键：改用轮询版驱动 gpio-keys-polled（不再注册任何中断）
-	 *
-	 * 为什么不用中断版 "gpio-keys"：
-	 *   中断版会给每个按键注册 EDGE_FALLING|EDGE_RISING 双边沿中断，而它并不
-	 *   检查引脚电平是否确定。一旦某只脚电平不稳（模组 BOOT 下拉与内部上拉分压、
-	 *   或网络悬空），边沿就会被反复触发（现场实测约 30 万次/秒）→ GPIO 银行
-	 *   中断风暴 → CPU0 钉在 handle_softirqs → brcmfmac 的 SDIO 传输超时 -110，
-	 *   表现为“Wi-Fi 卡死 + rcu_preempt stall”。详见 meta-custom
-	 *   docs/dtb-v1-v2-transition.md §9.9 / §9.10。
-	 *   轮询版只在定时器里读引脚电平，**不注册中断**：最坏情况是误报一次按键，
-	 *   不会被噪声放大成中断风暴。
-	 *
-	 * 驱动侧限制（drivers/input/keyboard/gpio_keys_polled.c）：
-	 *   - poll-interval 必填，缺省/为 0 时 probe 直接返回 -EINVAL；
-	 *   - 不支持 wakeup-source：任一子节点带该属性 → probe 返回 -EINVAL，
-	 *     整个按键设备（含其它键）全部失效，所以下面全部注释掉；
-	 *   - debounce-interval 仍然有效，实际滤波次数 = debounce/poll = 20/10 = 2 次；
-	 *   - 顶层 label 决定 input 设备名，固定写 "gpio-keys" 以便 board-init.sh
-	 *     继续按名字找到 event 节点并建 /dev/input-key 软链接；
-	 *   - 轮询由内核 input poller 驱动：**只在设备被 open 时轮询**，应用需常开
-	 *     /dev/input-key 才能收到按键（中断版无此前提）。
-	 */
 	gpio-keys {
-		compatible = "gpio-keys-polled";
+		compatible = "gpio-keys";
 		pinctrl-names = "default";
 		pinctrl-0 = <&pinctrl_gpio_keys>;
-		label = "gpio-keys";
-		poll-interval = <10>;
 		autorepeat;
 		status = "okay";
 
@@ -77,10 +53,8 @@
 			label = "down";
 			linux,code = <KEY_DOWN>;    /* KEY_DOWN 下方向键 */
 			gpios = <&gpio4 15 GPIO_ACTIVE_LOW>;
-			/* gpio-keys-polled 不支持唤醒：带着 wakeup-source 会让 probe
-			 * 返回 -EINVAL，6 个键一起失效，所以全部注释掉。 */
 			debounce-interval = <20>;
-			// wakeup-source;
+			wakeup-source;
 		};
 
 		key-cancel {
@@ -88,7 +62,7 @@
 			linux,code = <KEY_ESC>;     /* KEY_ESC 取消键 */
 			gpios = <&gpio4 16 GPIO_ACTIVE_LOW>;
 			debounce-interval = <20>;
-			// wakeup-source;   /* polled 不支持唤醒，见 key-down */
+			wakeup-source;
 		};
 
 		/* 上按键 - GPIO4_IO27 */
@@ -97,7 +71,7 @@
 			linux,code = <KEY_UP>;    /* KEY_UP 上方向键 */
 			gpios = <&gpio4 27 GPIO_ACTIVE_LOW>;
 			debounce-interval = <20>;
-			// wakeup-source;   /* polled 不支持唤醒，见 key-down */
+			wakeup-source;
 		};
 
 		/* 左按键 - GPIO4_IO21 */
@@ -106,18 +80,18 @@
 			linux,code = <KEY_LEFT>;    /* KEY_LEFT 左方向键 */
 			gpios = <&gpio4 21 GPIO_ACTIVE_LOW>;
 			debounce-interval = <20>;
-			// wakeup-source;   /* polled 不支持唤醒，见 key-down */
+			wakeup-source;
 		};
 
-		/* 确认按键 - GPIO2_IO24 */
+		/* 确认按键 - GPIO2_IO24（2026-11-18 硬件确定使用该脚；板上需有外部上拉
+		 * 给出确定电平 —— 中断版对悬空脚会注册双边沿中断 → 中断风暴）
+		 */
 		key-enter {
 			label = "enter";
 			linux,code = <KEY_ENTER>;     /* KEY_ENTER 确认键 */
 			gpios = <&gpio2 24 GPIO_ACTIVE_LOW>;
-			/* 该脚在 v2 上悬空（见文档 §9.10）：轮询版只会误报 KEY_ENTER，
-			 * 不会产生中断风暴；若要临时停用它，整段注释掉即可。 */
 			debounce-interval = <20>;
-			// wakeup-source;   /* polled 不支持唤醒，见 key-down */
+			wakeup-source;
 		};
 
 		/* 右按键 - GPIO2_IO06 */
@@ -126,7 +100,7 @@
 			linux,code = <KEY_RIGHT>;    /* KEY_RIGHT 右方向键 */
 			gpios = <&gpio2 6 GPIO_ACTIVE_LOW>;
 			debounce-interval = <20>;
-			// wakeup-source;   /* polled 不支持唤醒，见 key-down */
+			wakeup-source;
 		};
 	};
 
@@ -797,7 +771,7 @@
 		MX93_PAD_ENET2_RD3__GPIO4_IO27		0x10b
 		/* GPIO4_21 -> 左按键 */
 		MX93_PAD_ENET2_TXC__GPIO4_IO21		0x10b
-		/* GPIO4_22 ->  确认键*/
+		/* GPIO2_IO24 -> 确认键（v2 已确定使用该脚） */
 		MX93_PAD_GPIO_IO24__GPIO2_IO24		0x10b
 		/* GPIO2_6  -> 右按键 */
 		MX93_PAD_GPIO_IO06__GPIO2_IO06				0x10b
