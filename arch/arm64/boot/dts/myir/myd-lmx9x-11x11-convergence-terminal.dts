@@ -208,6 +208,14 @@
 	/* WiFi WLAN 使能 (GPIO2_IO27) - CHIP_EN / WLAN_EN */
 	wifi_pwrseq: wifi-pwrseq {
 		compatible = "mmc-pwrseq-simple";
+		/*
+		 * 必须在这里引用 pinctrl_wifi_wlan：这个 gpio 由 mmc-pwrseq-simple
+		 * 申请并驱动，如果没有 pinctrl，GPIO2_IO27 这根脚就只有 i.MX93
+		 * 复位默认功能、没有 pad 配置（0x40010b0：输出、强驱动），
+		 * pinctrl_wifi_wlan 会变成“定义了但没人用”的死代码。
+		 */
+		pinctrl-names = "default";
+		pinctrl-0 = <&pinctrl_wifi_wlan>;
 		reset-gpios = <&gpio2 27 GPIO_ACTIVE_LOW>;
 		post-power-on-delay-ms = <100>;
 	};
@@ -378,22 +386,60 @@
 };
 
 /*  双网口  */
+/*
+ * 千兆以太网 ENET1 / EQOS（RGMII，PHY 接在 MDIO 地址 4）
+ * =====================================================
+ * 1) PHY 复位为什么写在 mdio 节点里，而不是 eqos 节点
+ *    "nxp,imx93-dwmac-eqos" 绑定的是 stmmac 驱动，它只认 mdio 级
+ *    reset-gpios；phy-reset-gpios / phy-reset-duration 这一对属性只有
+ *    fsl,fec 驱动解析（见 drivers/gpio/gpiolib-of.c 的 of_fixup 表，
+ *    只有 fsl,imx*-fec 才支持），写在 eqos 节点里 100% 不生效，
+ *    原先注释掉的 phy-reset-gpios 和遗留的 phy-reset-duration 已删除，
+ *    避免后来人误以为复位是由 MAC 驱动完成的。
+ *
+ *    时序由 of_mdio.c 解析、mdio_bus.c 执行（__mdiobus_register 内，
+ *    在扫描 PHY 之前）：
+ *      gpiod_get(OUT_HIGH) → sleep(reset-delay-us) → 置 0 释放
+ *      → sleep(reset-post-delay-us) → 开始读 PHY ID
+ *    因为 reset-gpios 标了 GPIO_ACTIVE_LOW：
+ *      OUT_HIGH(逻辑1) = 物理低 = RESET# 拉低（复位）
+ *      置逻辑0        = 物理高 = RESET# 释放（正常工作）
+ *    即“拉低 100ms，释放后再等 500ms 才访问 MDIO”，足够覆盖千兆 PHY
+ *    的 t_reset / t_ready。同一个 GPIO 只能有一个属主，mdio 级已经
+ *    拥有 GPIO3_IO26，就不要再往 eqos 节点加 phy-reset-gpios。
+ *
+ * 2) pinctrl-0 里必须先应用 pinctrl_reset_eqos：把 CCM_CLKO1 这根脚
+ *    复用成 GPIO3_IO26 并给好 pad 配置，mdio 申请 reset-gpios 时才有
+ *    正确的引脚功能（pinctrl 在 eqos probe 时生效，早于 mdio 注册）。
+ *
+ * 3) phy-mode = "rgmii-id" 表示 TX/RX 两个方向的 2ns 时延都由 PHY 提供。
+ *    i.MX93 的 MAC 侧没有可调时延寄存器（dwmac-imx.c 只处理
+ *    intf_mode / 时钟），所以这个模式成立的前提是 PHY 的 strap 或 PHY
+ *    专用驱动真的加了 delay，否则现象是 link up 但收发不通。
+ *    若换成 TX 侧不加时延的 PHY，要改成 "rgmii-txid"/"rgmii-rxid" 之一，
+ *    并在该 PHY 的驱动节点里配 tx-internal-delay-ps / rx-internal-delay-ps。
+ */
 &eqos {
 	pinctrl-names = "default";
 	pinctrl-0 = <&pinctrl_eqos>,<&pinctrl_reset_eqos>;
 	phy-mode = "rgmii-id";
 	phy-handle = <&ethphy1>;
-	// phy-reset-gpios = <&gpio3 26 GPIO_ACTIVE_LOW>;
 	status = "okay";
-	phy-reset-duration = <200>;
 	mdio {
 		compatible = "snps,dwmac-mdio";
 		#address-cells = <1>;
 		#size-cells = <0>;
+		/*
+		 * 注意：stmmac 不读这个属性，MDC 分频实际由 imx93.dtsi 里
+		 * 的 snps,clk-csr = <6> 决定；保留它只是为了和 NXP EVK /
+		 * MYIR 基线 DTS 保持一致（值本身高于 IEEE 802.3 的 2.5MHz，
+		 * 不要据此判断实际 MDC 频率）。
+		 */
 		clock-frequency = <5000000>;
+		/* PHY RESET#：拉低 100ms，释放后再等 500ms 才扫描 MDIO */
+		reset-gpios = <&gpio3 26 GPIO_ACTIVE_LOW>;
 		reset-delay-us = <100000>;
 		reset-post-delay-us = <500000>;
-		reset-gpios = <&gpio3 26 GPIO_ACTIVE_LOW>;
 		/*
 		 * MDIO 地址必须与节点名一致（ethernet-phy@N ↔ reg = <N>）。
 		 * v1 是 RMII 百兆 PHY，地址 1；v2 换成 RGMII 千兆 PHY 后地址为 4，
@@ -405,8 +451,19 @@
 		 * 现场核对：ls -1 /sys/bus/mdio_bus/devices/   （期望 ...-ffffffff:04）
 		 */
 		ethphy1: ethernet-phy@4 {
-			// compatible = "ethernet-phy-ieee802.3-c22";
+			/*
+			 * 显式声明为标准 IEEE 802.3 clause 22 PHY。
+			 * 用哪个 phy_driver 仍由读回来的 PHY ID 决定
+			 * （phy_bus_match() 只按 ID 匹配），所以这行不会妨碍
+			 * 以后换成 realtek/motorcomm 之类的专用驱动。
+			 */
+			compatible = "ethernet-phy-ieee802.3-c22";
 			reg = <4>;
+			/*
+			 * 关掉 1000BASE-T 的 EEE（部分千兆 PHY 在 EEE 下与
+			 * 交换机自协商不稳）。该属性由 phy_probe() 中的
+			 * of_set_phy_eee_broken() 通用解析，generic PHY 也生效。
+			 */
 			eee-broken-1000t;
 		};
 	};
@@ -515,8 +572,13 @@
 		fsl,pins = <
 			MX93_PAD_GPIO_IO09__LPUART7_RX			0x31e /* UART_A_RX */
 			MX93_PAD_GPIO_IO08__LPUART7_TX			0x31e /* UART_A_TX */
-			MX93_PAD_GPIO_IO11__LPUART7_RTS_B		0x31e /* UART_A_CTS */
-			MX93_PAD_GPIO_IO10__LPUART7_CTS_B		0x31e /* UART_A_RTS */
+			MX93_PAD_GPIO_IO11__LPUART7_RTS_B		0x31e /* UART_A_RTS */
+			MX93_PAD_GPIO_IO10__LPUART7_CTS_B		0x31e /* UART_A_CTS */
+			/*
+			 * 注意：RTS/CTS 已复用出来，但 &lpuart7 没有 uart-has-rtscts，
+			 * 硬件流控并未开启（RTS 停在无效电平）。蓝牙模块若需要
+			 * 硬件流控，要同时给 &lpuart7 加 uart-has-rtscts。
+			 */
 		>;
 	};
 
