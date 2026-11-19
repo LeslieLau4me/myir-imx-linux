@@ -570,6 +570,7 @@ static const struct driver_info wwan_info = {
 #define TPLINK_VENDOR_ID	0x2357
 #define AQUANTIA_VENDOR_ID	0x2eca
 #define ASIX_VENDOR_ID		0x0b95
+#define WCH_VENDOR_ID		0x1a86
 
 static const struct usb_device_id	products[] = {
 /* BLACKLIST !!
@@ -825,6 +826,22 @@ static const struct usb_device_id	products[] = {
 /* QNAP QNA-UC5G1T USB to 5GbE Adapter (based on AQC111U) */
 {
 	USB_DEVICE_AND_INTERFACE_INFO(0x1c04, 0x0015, USB_CLASS_COMM,
+				      USB_CDC_SUBCLASS_ETHERNET,
+				      USB_CDC_PROTO_NONE),
+	.driver_info = 0,
+},
+
+/* WCH CH397 Based USB 2.0 Ethernet Adapters */
+{
+	USB_DEVICE_AND_INTERFACE_INFO(WCH_VENDOR_ID, 0x5397, USB_CLASS_COMM,
+				      USB_CDC_SUBCLASS_ETHERNET,
+				      USB_CDC_PROTO_NONE),
+	.driver_info = 0,
+},
+
+/* WCH CH396 Based USB 2.0 Ethernet Adapters */
+{
+	USB_DEVICE_AND_INTERFACE_INFO(WCH_VENDOR_ID, 0x5396, USB_CLASS_COMM,
 				      USB_CDC_SUBCLASS_ETHERNET,
 				      USB_CDC_PROTO_NONE),
 	.driver_info = 0,
