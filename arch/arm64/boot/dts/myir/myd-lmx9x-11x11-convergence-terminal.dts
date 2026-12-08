@@ -34,11 +34,11 @@
 			linux,cma-default;
 		};
 
-		/* Ethos-U65 NPU 工作内存：1GB DDR 用 B0000000+128MiB；2GB DDR 改为 C0000000+256MiB */
-		ethosu_mem: ethosu_region@B0000000 {
+		/* Ethos-U65 NPU 工作内存：1GB DDR 用 A8000000+128MiB；2GB DDR 改为 A8000000+256MiB */
+		ethosu_mem: ethosu_region@A8000000 {
 			compatible = "shared-dma-pool";
 			reusable;
-			reg = <0x0 0xB0000000 0x0 0x08000000>;
+			reg = <0x0 0xA8000000 0x0 0x08000000>;
 		};
 
 		vdev0vring0: vdev0vring0@a4000000 {
