@@ -510,6 +510,24 @@
 			 * of_set_phy_eee_broken() 通用解析，generic PHY 也生效。
 			 */
 			eee-broken-1000t;
+			/*
+			 * YT8531S LED 配置寄存器（扩展寄存器 0xA00C ~ 0xA00E）：
+			 *   bit15:14 Led_src_sel  00 = UTP
+			 *   bit13 Led_act_blk_ind 流量闪烁模式
+			 *   bit12 Led_fdx_on_en   全双工链路常亮
+			 *   bit11 Led_hdx_on_en   半双工链路常亮
+			 *   bit10 Led_txact_blk_en TX 活动闪烁
+			 *   bit9  Led_rxact_blk_en RX 活动闪烁
+			 *   bit6  Led_gt_on_en    1000M 链路常亮
+			 *   bit5  Led_ht_on_en    100M 链路常亮
+			 *   bit4  Led_bt_on_en    10M 链路常亮
+			 *
+			 * 三个值依次对应 PHY LED0/LED1/LED2：
+			 *   LED0 保持默认 = 0x0610
+			 *   LED1 = 0x0070：10/100/1000 链路常亮（无活动闪烁）
+			 *   LED2 = 0x0640：1000M 链路 + TX/RX 活动闪烁（默认值）
+			 */
+			motorcomm,led-config = <0x0610 0x0070 0x0640>;
 		};
 	};
 };

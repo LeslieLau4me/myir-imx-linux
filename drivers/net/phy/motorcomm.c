@@ -240,6 +240,19 @@
  */
 #define YTPHY_WCR_TYPE_PULSE			BIT(0)
 
+#define YT8521_LED0_CFG_REG			0xA00C
+#define YT8521_LED1_CFG_REG			0xA00D
+#define YT8521_LED2_CFG_REG			0xA00E
+#define YT8521_LED_ACT_BLK_IND			BIT(13)
+#define YT8521_LED_FDX_ON_EN			BIT(12)
+#define YT8521_LED_HDX_ON_EN			BIT(11)
+#define YT8521_LED_TXACT_BLK_EN			BIT(10)
+#define YT8521_LED_RXACT_BLK_EN			BIT(9)
+#define YT8521_LED_1000_ON_EN			BIT(6)
+#define YT8521_LED_100_ON_EN			BIT(5)
+#define YT8521_LED_10_ON_EN			BIT(4)
+#define YT8521_MAX_LEDS				3
+
 #define YTPHY_PAD_DRIVE_STRENGTH_REG		0xA010
 #define YT8531_RGMII_RXC_DS_MASK		GENMASK(15, 13)
 #define YT8531_RGMII_RXD_DS_HI_MASK		BIT(12)		/* Bit 2 of rxd_ds */
@@ -1639,6 +1652,35 @@ static int yt8521_resume(struct phy_device *phydev)
 	return yt8521_modify_utp_fiber_bmcr(phydev, BMCR_PDOWN, 0);
 }
 
+/*
+ * 可选属性 motorcomm,led-config = <LED0 LED1 LED2>：
+ * 直接配置 YT8521/YT8531S 的 LED 行为寄存器 0xA00C ~ 0xA00E。
+ * 调用者必须已经持有 MDIO 总线锁。
+ */
+static int yt8521_led_config(struct phy_device *phydev)
+{
+	struct device_node *node = phydev->mdio.dev.of_node;
+	u32 led_cfg[YT8521_MAX_LEDS];
+	int i, ret;
+
+	if (!node ||
+	    of_property_read_u32_array(node, "motorcomm,led-config",
+				       led_cfg, YT8521_MAX_LEDS))
+		return 0;
+
+	for (i = 0; i < YT8521_MAX_LEDS; i++) {
+		if (led_cfg[i] > 0xffff)
+			return -EINVAL;
+
+		ret = ytphy_write_ext(phydev, YT8521_LED0_CFG_REG + i,
+				      led_cfg[i]);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
 /**
  * yt8521_config_init() - called to initialize the PHY
  * @phydev: a pointer to a &struct phy_device
@@ -1677,6 +1719,10 @@ static int yt8521_config_init(struct phy_device *phydev)
 		if (ret < 0)
 			goto err_restore_page;
 	}
+
+	ret = yt8521_led_config(phydev);
+	if (ret < 0)
+		goto err_restore_page;
 err_restore_page:
 	return phy_restore_page(phydev, old_page, ret);
 }
